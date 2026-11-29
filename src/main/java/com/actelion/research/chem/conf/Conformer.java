@@ -40,24 +40,25 @@ import com.actelion.research.chem.StereoMolecule;
 
 import java.util.Arrays;
 
-public class Conformer implements Comparable<Conformer> {
+public class Conformer {
 	private Coordinates[] mCoordinates;
-	private StereoMolecule mMol;
+	private final StereoMolecule mMol;
 	private String mName;
 	private short[] mBondTorsion;
 	private double mEnergy;
 	private double mLikelihood;
 	private TorsionDescriptor mTorsionDescriptor;
+	private boolean mIsEnantiomer;
 
 	/**
 	 * Creates a Conformer, i.e. basically a new set of atom coordinates for the given Molecule.
 	 * The conformer is initialized with an exact copy of the molecules internal coordinates.
-	 *
 	 * @param mol
 	 */
 	public Conformer(StereoMolecule mol) {
 		mMol = mol;
 		mCoordinates = new Coordinates[mol.getAllAtoms()];
+
 		for (int atom = 0; atom < mol.getAllAtoms(); atom++)
 			mCoordinates[atom] = new Coordinates(mol.getAtomCoordinates(atom));
 
@@ -65,8 +66,7 @@ public class Conformer implements Comparable<Conformer> {
 	}
 
 	/**
-	 * Creates a new conformer as an exact copy of the given one.
-	 *
+	 * Creates a new conformer as an exact copy of the given one, but without a torsion descriptor
 	 * @param c
 	 */
 	public Conformer(Conformer c) {
@@ -75,7 +75,6 @@ public class Conformer implements Comparable<Conformer> {
 
 	/**
 	 * Use at own risk!!
-	 *
 	 * Initializes the conformer as a copy of c but replaces the
 	 * StereoMolecule by the supplied molecule.
 	 *
@@ -339,6 +338,18 @@ public class Conformer implements Comparable<Conformer> {
 		return mol;
 	}
 
+	public Conformer createEnantiomer() {
+		Conformer enantiomer = new Conformer(this);
+		for (int atom=0; atom<mCoordinates.length; atom++)
+			enantiomer.setZ(atom, -mCoordinates[atom].z);
+		enantiomer.mIsEnantiomer = true;
+		return enantiomer;
+	}
+
+	public boolean isEnantiomer() {
+		return mIsEnantiomer;
+	}
+
 	public double getEnergy() {
 		return mEnergy;
 	}
@@ -372,126 +383,23 @@ public class Conformer implements Comparable<Conformer> {
 	 * @return true if all torsions are similar
 	 */
 	public boolean equals(Conformer conformer) {
-		ensureDescriptors(conformer);
 		return mTorsionDescriptor.equals(conformer.mTorsionDescriptor);
 	}
 
-	@Override
-	public int compareTo(Conformer conformer) {
-		ensureDescriptors(conformer);
-		return mTorsionDescriptor.compareTo(conformer.mTorsionDescriptor);
+	public double getSimilarity(Conformer conformer) {
+		return 1f - mTorsionDescriptor.getDissimilarity(conformer.mTorsionDescriptor);
 	}
 
 	/**
 	 * Calculates the torsion descriptor for the current coordinates using the passed set of rotatable bonds.
-	 * You may use TorsionDescriptorHelper.findRotatableBonds() once and pass it for every new conformer to this method.
-	 * @param rotatableBond set of rotatable bonds to be considered
+	 * You should instantiate a TorsionDescriptorHelper once and pass it for every new conformer to this method.
+	 * @param helper considering or not considering bond location specific weights for conformer similarity comparisons
 	 */
-	public void calculateDescriptor(int[] rotatableBond) {
-		mTorsionDescriptor = new TorsionDescriptorHelper(getMolecule(), rotatableBond).getTorsionDescriptor(this);
+	public void calculateDescriptor(TorsionDescriptorHelper helper) {
+		mTorsionDescriptor = helper.getTorsionDescriptor(this);
 	}
 
-	private void ensureDescriptors(Conformer c) {
-		if (mTorsionDescriptor == null || c.mTorsionDescriptor == null) {
-			TorsionDescriptorHelper tdh = new TorsionDescriptorHelper(mMol);
-			if (mTorsionDescriptor == null)
-				mTorsionDescriptor = tdh.getTorsionDescriptor(this);
-			if (c.mTorsionDescriptor == null)
-				c.mTorsionDescriptor = tdh.getTorsionDescriptor(c);
-		}
+	public TorsionDescriptor getTorsionDescriptor() {
+		return mTorsionDescriptor;
 	}
-
-
-	/**
-	 * Serializes the given conformer to a string.
-	 * <p>
-	 * Use the constructor Conformer(String serialized) to deserialize
-	 * the conformer.
-	 *
-	 * @return
-	 *
-	public String serialize() {
-		StringBuilder sb = new StringBuilder();
-
-		Canonizer c = new Canonizer(mMol);
-		String s_idcode = c.getIDCode();
-
-		List<String> s_coordinates = new ArrayList<>();
-		for (Coordinates coords:mCoordinates)
-			s_coordinates.add(encodeCoordinates(coords));
-
-		String s_bondTorsion = null;
-		if (mBondTorsion == null) {
-			s_bondTorsion = "N";
-		} else {
-			s_bondTorsion = "X" + SimpleEncoder.encodeShortArray(mBondTorsion);
-		}
-
-		sb.append(s_idcode);
-		sb.append(" ");
-		sb.append(String.join(";", s_coordinates));
-		sb.append(" ");
-		sb.append(String.join(";", s_bondTorsion));
-		sb.append(" ");
-		sb.append("" + mEnergy);
-		sb.append(" ");
-		sb.append("" + mName);
-
-		return sb.toString();
-	}*/
-
-	/**
-	 * Constructor for deserialization.
-	 *
-	 * @param serialized
-	 *
-	public Conformer(String serialized) {
-		mTorsionDescriptor = null;
-
-		String[] splits = serialized.split(" ");
-
-		String idcode   = splits[0];
-		String coords   = splits[1];
-		String torsions = splits[2];
-		String energy   = splits[3];
-		String name     = splits[4];
-
-		IDCodeParser p = new IDCodeParser();
-		mMol = new StereoMolecule();
-		p.parse(mMol,idcode);
-		String[] c_split = coords.split(";");
-		mCoordinates = new Coordinates[c_split.length];
-		for(int zi=0;zi<c_split.length;zi++) { mCoordinates[zi] = decodeCoordinates(c_split[zi]); }
-
-		if(torsions.startsWith("N")) {
-			mBondTorsion = null;
-		}
-		else {
-			mBondTorsion = SimpleEncoder.decodeShortArray(torsions.substring(1));
-		}
-
-		mEnergy = Double.parseDouble(energy);
-		mName = name;
-	}
-
-	public static String encodeCoordinates(Coordinates c) {
-		StringBuilder sb = new StringBuilder();
-
-		byte[] data = ByteBuffer.allocate(4*3).putFloat((float) c.x)
-				.putFloat((float) c.y)
-				.putFloat((float) c.z).array();
-		return SimpleEncoder.convertByteArrayToS3IDCode(data);
-	}
-
-	public static Coordinates decodeCoordinates(String s) {
-		byte[] data = SimpleEncoder.convertS3IDCodeToByteArray(s);
-		byte[] fx = new byte[]{data[0],data[1],data[2],data[3]};
-		byte[] fy = new byte[]{data[4],data[5],data[6],data[7]};
-		byte[] fz = new byte[]{data[8],data[9],data[10],data[11]};
-		float cx = ByteBuffer.wrap(fx).getFloat();
-		float cy = ByteBuffer.wrap(fy).getFloat();
-		float cz = ByteBuffer.wrap(fz).getFloat();
-		return new Coordinates(cx,cy,cz);
-	}
-*/
 }

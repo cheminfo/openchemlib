@@ -40,63 +40,149 @@ import com.actelion.research.chem.StereoMolecule;
 import com.actelion.research.util.ArrayUtils;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.TreeSet;
 
+/**
+ * A ConformerSet is a set of any or just of distinct Conformers, depending on whether a TorsionDescriptorHelper
+ * is provided. If one is given, then it is used to calculate a torsion descriptor for every added Copnformer
+ * and to check, whether it is equal (actually highly similar) to any other conformer in the set and added only,
+ * if it is substantially different. If no TorsionDescriptorHelper is given, then any Conformers are added.
+ */
+public class ConformerSet extends ArrayList<Conformer> {
+	public static final String PLUS_ENANTIOMERS = " plusEnantiomers";
 
-public class ConformerSet extends TreeSet<Conformer> {
-	
+	private final TorsionDescriptorHelper mDescriptorHelper;
+
+	/**
+	 * Instantiates an empty ConformerSet for new Conformers of the same molecule to be added.
+	 */
 	public ConformerSet() {
-		this(null);
+		this((TorsionDescriptorHelper)null);
 	}
-	
-	public ConformerSet(String s) {
+
+	/**
+	 * Instantiates an empty ConformerSet for new Conformers of the same molecule to be added.
+	 * @param descriptorHelper null or helper used to generate torsion descriptors and to check for novelty
+	 */
+	public ConformerSet(TorsionDescriptorHelper descriptorHelper) {
 		super();
+		mDescriptorHelper = descriptorHelper;
+	}
+
+	/**
+	 * Instantiates a ConformerSet, which is populated by one or more Conformers encoded as SPACE-separated String
+	 * of one idcode, multiple idcoordinates, and optionally a 'plusEnantiomers', which would generate an enantiomeric
+	 * set of all the conformers given before that.
+	 * @param s String starting with an idcode followed multiple times by ' '+id_coordinates and possible by ' plusEnantiomers'
+	 */
+	public ConformerSet(String s) {
+		this(s, null);
+	}
+
+	/**
+	 * Instantiates a ConformerSet, which is populated by one or more Conformers encoded as SPACE-separated String
+	 * of one idcode, multiple idcoordinates, and optionally a 'plusEnantiomers', which would generate an enantiomeric
+	 * set of all the conformers given before that.
+	 * @param s String starting with an idcode followed multiple times by ' '+id_coordinates and possible by ' plusEnantiomers'
+	 * @param descriptorHelper null or helper used to generate torsion descriptors and to check for novelty
+	 */
+	public ConformerSet(String s, TorsionDescriptorHelper descriptorHelper) {
+		super();
+		mDescriptorHelper = descriptorHelper;
 		if (s != null) {
+			boolean plusEnantiomers = s.endsWith(PLUS_ENANTIOMERS);
+			if (plusEnantiomers)
+				s = s.substring(0, s.length()-PLUS_ENANTIOMERS.length());
+
 			String[] confString = s.split(" ");
 			if (confString.length >= 2) {
 				IDCodeParserWithoutCoordinateInvention parser = new IDCodeParserWithoutCoordinateInvention();
 				StereoMolecule mol = parser.getCompactMolecule(confString[0], confString[1]);
-				Conformer firstConformer = new Conformer(mol);
-				add(firstConformer);
+				add(new Conformer(mol));
 
 				for(int i=2; i<confString.length;i++) {
-					Conformer conf = new Conformer(firstConformer);
+					Conformer conformer = new Conformer(mol);
 					try {
-						parser.parseCoordinates(confString[i].getBytes(StandardCharsets.UTF_8), 0, mol, conf.getCoordinates());
-						add(conf);
-					} catch (Exception e) {}
+						new IDCodeParserWithoutCoordinateInvention().parseCoordinates(confString[i].getBytes(StandardCharsets.UTF_8), 0, mol, conformer.getCoordinates());
+						add(conformer);
+					} catch (Exception e) {
+						e.printStackTrace();
+					}
+				}
+
+				if (plusEnantiomers) {
+					int originalCount = size();
+					for (int i=0; i<originalCount; i++)
+						add(get(i).createEnantiomer());
 				}
 			}
 		}
 	}
 
+	/**
+	 * Instantiates a ConformerSet which is populated by one or more Conformers encoded as idcode plus
+	 * SPACE-separated byte[] with multiple conformer idcoordinates optionally followed by 'plusEnantiomers',
+	 * which would generate an enantiomeric set of all the conformers given before that.
+	 * @param idcode Canonizer encoded molecule
+	 * @param coords multiple times Canonizer encoded 3D-coordinates, possible followed by ' plusEnantiomers'
+	 */
 	public ConformerSet(byte[] idcode, byte[] coords) {
+		this(idcode, coords, null);
+	}
+
+	/**
+	 * Instantiates a ConformerSet which is populated by one or more Conformers encoded as idcode plus
+	 * SPACE-separated byte[] with multiple conformer idcoordinates optionally followed by 'plusEnantiomers',
+	 * which would generate an enantiomeric set of all the conformers given before that.
+	 * @param idcode Canonizer encoded molecule
+	 * @param coords multiple times Canonizer encoded 3D-coordinates, possible followed by ' plusEnantiomers'
+	 * @param descriptorHelper null or helper used to generate torsion descriptors and to check for novelty
+	 */
+	public ConformerSet(byte[] idcode, byte[] coords, TorsionDescriptorHelper descriptorHelper) {
 		super();
+		mDescriptorHelper = descriptorHelper;
 		if (idcode != null && coords != null) {
 			IDCodeParserWithoutCoordinateInvention parser = new IDCodeParserWithoutCoordinateInvention();
 			StereoMolecule mol = parser.getCompactMolecule(idcode, coords);
-			Conformer firstConformer = new Conformer(mol);
-			add(firstConformer);
+			add(new Conformer(mol));
 
 			int index = ArrayUtils.indexOf(coords, (byte)32,0);
 			while (index != -1) {
-				Conformer conf = new Conformer(firstConformer);
+				Conformer conformer = new Conformer(mol);
 				try {
-					parser.parseCoordinates(coords, index+1, mol, conf.getCoordinates());
-					add(conf);
+					parser.parseCoordinates(coords, index+1, mol, conformer.getCoordinates());
+					add(conformer);
 				} catch (Exception e) {}
+				index = ArrayUtils.indexOf(coords, (byte)32,index+1);
+
+				boolean isPlusEnantioners = true;
+				for (int i=0; i<PLUS_ENANTIOMERS.length(); i++) {
+					if (coords.length <= index+i || coords[index+i] != (byte)PLUS_ENANTIOMERS.charAt(i)) {
+						isPlusEnantioners = false;
+						break;
+					}
+				}
+				if (isPlusEnantioners) {
+					int originalCount = size();
+					for (int i=0; i<originalCount; i++)
+						add(get(i).createEnantiomer());
+					break;
+				}
 			}
 		}
 	}
 
+	/**
+	 * @param size
+	 * @return shallow subset
+	 */
 	public ConformerSet getSubset(int size) {
-		ConformerSet treeSet = new ConformerSet();
-		this.stream().limit(size).forEach(c->treeSet.add(c));
-		return treeSet;
-		
+		ConformerSet subset = new ConformerSet(mDescriptorHelper);
+		subset.addAll(this.subList(0, size));
+		return subset;
 	}
-	
+
 	@Override
 	public String toString() {
 		StringBuilder sb = new StringBuilder();
@@ -107,13 +193,40 @@ public class ConformerSet extends TreeSet<Conformer> {
 			sb.append(can.getIDCode());
 			sb.append(" ");
 			sb.append(can.getEncodedCoordinates(true));
+			boolean isPlusEnantioners = false;
 			while (iterator.hasNext()) {
-				can.invalidateCoordinates();
-				iterator.next().toMolecule(mol);
-				sb.append(" ");
-				sb.append(can.getEncodedCoordinates(true));
+				Conformer conformer = iterator.next();
+				if (conformer.isEnantiomer()) {
+					isPlusEnantioners = true;
+				}
+				else {
+					can.invalidateCoordinates();
+					conformer.toMolecule(mol);
+					sb.append(" ");
+					sb.append(can.getEncodedCoordinates(true));
+				}
 			}
+			if (isPlusEnantioners)
+				sb.append(PLUS_ENANTIOMERS);
 		}
 		return sb.toString();
+	}
+
+	public boolean contains(Conformer c) {
+		if (mDescriptorHelper != null) {
+			if (c.getTorsionDescriptor() == null)
+				c.calculateDescriptor(mDescriptorHelper);
+
+			for (Conformer existing : this)
+				if (c.equals(existing))
+					return true;
+		}
+
+		return false;
+	}
+
+	@Override
+	public boolean add(Conformer c) {
+		return !contains(c) && super.add(c);
 	}
 }

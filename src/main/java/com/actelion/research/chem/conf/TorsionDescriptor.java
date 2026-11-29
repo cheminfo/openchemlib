@@ -35,23 +35,29 @@
 package com.actelion.research.chem.conf;
 
 import com.actelion.research.chem.StereoMolecule;
-import com.actelion.research.util.Angle;
 import com.actelion.research.util.DoubleFormat;
 
-public class TorsionDescriptor implements Comparable<TorsionDescriptor> {
-	private static final float TORSION_EQUIVALENCE_TOLERANCE = (float)Math.PI / 12f;
+public class TorsionDescriptor {
+	private static final float TORSION_TOLERANCE_ABSOLUTE = (float)Math.PI / 12f;
 
-	private float[] mTorsion;
-	private float[] mMaxTorsion;
+	// If we consider bond relevance, then be more tolerant for peripheral bonds (relevance < 0.5)
+	// and less tolerant for central bonds (relevance > 0.5).
+	private static final float TORSION_TOLERANCE_RELATIVE = 0.5f * TORSION_TOLERANCE_ABSOLUTE;
+
+	private final float[] mTorsion;
+	private final float[] mMaxTorsion;
+	private final float[] mRelevance;
 
 	/**
 	 *
 	 * @param torsion torsion angles of rotatable bonds from 0 to maxTorsion
 	 * @param maxTorsion maximum torsions of rotatable bonds defining individual symmetry dependent range
+	 * @param relevance null or weighting factor of rotatable bonds to be considered for comparisons, if given
 	 */
-	public TorsionDescriptor(float[] torsion, float[] maxTorsion) {
+	public TorsionDescriptor(float[] torsion, float[] maxTorsion, float[] relevance) {
 		mTorsion = torsion;
 		mMaxTorsion = maxTorsion;
+		mRelevance = relevance;
 		}
 
 	/**
@@ -88,30 +94,17 @@ public class TorsionDescriptor implements Comparable<TorsionDescriptor> {
 	 * @return
 	 */
 	public boolean equals(TorsionDescriptor td) {
+		float tolerance = mRelevance == null ? TORSION_TOLERANCE_ABSOLUTE : TORSION_TOLERANCE_RELATIVE;
 		for (int i=0; i<mTorsion.length; i++) {
 			float dif = Math.abs(mTorsion[i] - td.mTorsion[i]);
-			if (dif > TORSION_EQUIVALENCE_TOLERANCE
-			 && dif < mMaxTorsion[i] - TORSION_EQUIVALENCE_TOLERANCE)
+			if (2 * dif > mMaxTorsion[i])
+				dif = mMaxTorsion[i] - dif;
+			if (mRelevance != null)
+				dif *= mRelevance[i];
+			if (dif > tolerance)
 				return false;
 			}
 		return true;
-		}
-
-	/**
-	 * Returns 0, if none of the torsion angles are more different than TORSION_EQUIVALENCE_TOLERANCE;
-	 * Returns -1 if the first non-equivalent torsion angle is smaller for this than for the passed TorsionDescriptor td.
-	 * @param td
-	 * @return
-	 */
-	@Override
-	public int compareTo(TorsionDescriptor td) {
-		for (int i=0; i<mTorsion.length; i++) {
-			float dif = Math.abs(mTorsion[i] - td.mTorsion[i]);
-			if (dif > TORSION_EQUIVALENCE_TOLERANCE
-			 && dif < mMaxTorsion[i] - TORSION_EQUIVALENCE_TOLERANCE)
-				return (dif < mMaxTorsion[i]/2) ^ (mTorsion[i] < td.mTorsion[i]) ? 1 : -1;
-			}
-		return 0;
 		}
 
 	/**
@@ -128,26 +121,27 @@ public class TorsionDescriptor implements Comparable<TorsionDescriptor> {
 		}
 
 	/**
-	 * Calculates a similarity value between td and this considering
-	 * individual torsion values, the importance of the rotatable bond,
-	 * and the ratio of rotatable/non-rotatable bonds.
+	 * Calculates a dissimilarity value between td and this considering
+	 * individual torsion values and rotatable bond relevance, if available.
 	 * @param td
 	 * @return
 	 */
-	public float getDissimilarity(TorsionDescriptor td, float[] bondWeight) {
-		assert(mTorsion.length == td.mTorsion.length);
-
+	public double getDissimilarity(TorsionDescriptor td) {
 		if (mTorsion.length == 0)
-			return 0.0f;
+			return 0f;
 
-		float meanAngleDiff = 0f;
-
+		float difSum = 0f;
 		float weightSum = 0f;
 		for (int i=0; i<mTorsion.length; i++) {
-			meanAngleDiff += bondWeight[i] * Math.abs(Angle.difference(mTorsion[i], td.mTorsion[i]));
-			weightSum += bondWeight[i];
+			float dif = Math.abs(mTorsion[i] - td.mTorsion[i]);
+			if (2 * dif > mMaxTorsion[i])
+				dif = mMaxTorsion[i] - dif;
+			if (mRelevance != null)
+				dif *= mRelevance[i];
+			difSum += dif * dif;
+			weightSum += (mRelevance == null) ? 1f : mRelevance[i];
 			}
-		return meanAngleDiff / ((float)Math.PI * weightSum);
+		return Math.sqrt(difSum) / ((float)Math.PI * weightSum);
 		}
 
 	@Override
@@ -155,7 +149,11 @@ public class TorsionDescriptor implements Comparable<TorsionDescriptor> {
 		StringBuilder sb = new StringBuilder();
 		for (int i=0; i<mTorsion.length; i++) {
 			sb.append(i == 0? "Torsions: " : ", ");
-			sb.append(DoubleFormat.toString(mTorsion[i], 3)+"("+Math.round(mMaxTorsion[i]+0.5f)+")");
+			sb.append(Math.round(mTorsion[i]*180/Math.PI));
+			sb.append("(").append(Math.round(mMaxTorsion[i]*180/Math.PI));
+			if (mRelevance != null)
+				sb.append(",").append(DoubleFormat.toString(mRelevance[i], 2));
+			sb.append(")");
 			}
 		return sb.toString();
 		}
